@@ -15,10 +15,13 @@ import { createServer } from "http";
 import { readFileSync, writeFileSync, existsSync } from "fs";
 import { resolve, dirname } from "path";
 import { fileURLToPath } from "url";
+import { spawn } from "child_process";
 import { loadTgConfig, saveTgConfig, autoDetectChatId, sendTgMessage, editTgMessage, answerCallbackQuery, maskToken, TgPoller, type TgConfig, type CallbackContext } from "./tg-push.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const PORT = Number(process.env.MONITOR_PORT) || 8080;
+const PORT_PREFERRED = Number(process.env.MONITOR_PORT) || 8080;
+const PORT_MAX_RETRY = 20;  // 占用时往后加 1 重试，最多试 20 个端口
+const AUTO_OPEN = process.env.MONITOR_NO_OPEN !== "1";  // 默认自动打开浏览器，设 MONITOR_NO_OPEN=1 禁用
 const ACCOUNTS_FILE = resolve(__dirname, "accounts.json");
 const HTML_FILE = resolve(__dirname, "monitor.html");
 
@@ -290,7 +293,7 @@ tgPoller.start();
 
 // ── HTTP server ──
 const server = createServer(async (req, res) => {
-  const url = new URL(req.url || "/", `http://localhost:${PORT}`);
+  const url = new URL(req.url || "/", `http://localhost:${actualPort}`);
   const path = url.pathname;
 
   res.setHeader("Access-Control-Allow-Origin", "*");
@@ -441,22 +444,57 @@ const server = createServer(async (req, res) => {
   res.end("Not Found");
 });
 
-server.listen(PORT, () => {
-  const accounts = loadAccounts();
-  console.log(`✓ 监控 server 启动`);
-  console.log(`  访问: http://localhost:${PORT}`);
-  console.log(`  账号数: ${accounts.length}`);
-  if (accounts.length > 0) {
-    accounts.forEach(a => console.log(`    - ${a.name} (port=${a.port})`));
-  } else {
-    console.log(`  ⚠ accounts.json 为空或不存在，请编辑 ${ACCOUNTS_FILE}`);
+// ── 启动监听（端口被占用自动 +1 重试） ──
+let actualPort = PORT_PREFERRED;
+function listenWithRetry(port: number, retriesLeft: number): void {
+  server.once("error", (err) => {
+    if ((err as NodeJS.ErrnoException).code === "EADDRINUSE" && retriesLeft > 0) {
+      console.log(`  ⚠ 端口 ${port} 已被占用，尝试 ${port + 1}...`);
+      listenWithRetry(port + 1, retriesLeft - 1);
+    } else {
+      console.error(`✗ 监听失败:`, err.message);
+      process.exit(1);
+    }
+  });
+  server.listen(port, () => {
+    actualPort = port;
+    const url = `http://localhost:${actualPort}`;
+    const accounts = loadAccounts();
+    console.log(`✓ 监控 server 启动`);
+    if (port !== PORT_PREFERRED) {
+      console.log(`  ⚠ 默认端口 ${PORT_PREFERRED} 被占用，已切换到 ${port}`);
+    }
+    console.log(`  访问: ${url}`);
+    console.log(`  账号数: ${accounts.length}`);
+    if (accounts.length > 0) {
+      accounts.forEach(a => console.log(`    - ${a.name} (port=${a.port})`));
+    } else {
+      console.log(`  ⚠ accounts.json 为空或不存在，请编辑 ${ACCOUNTS_FILE}`);
+    }
+    if (tgConfig.enabled && tgConfig.botToken) {
+      console.log(`✓ TG bot 已启动 (chatId=${tgConfig.chatId || "未配置"})`);
+    } else {
+      console.log(`  TG bot 未启用（监控页右上角配置）`);
+    }
+    if (AUTO_OPEN) openBrowser(url);
+    else console.log(`  （MONITOR_NO_OPEN=1 已设置，跳过自动打开）`);
+  });
+}
+
+function openBrowser(url: string): void {
+  const platform = process.platform;
+  const cmd = platform === "darwin" ? "open"
+    : platform === "win32" ? "cmd"
+    : "xdg-open";
+  const args = platform === "win32" ? ["/c", "start", "", url] : [url];
+  try {
+    spawn(cmd, args, { stdio: "ignore", detached: true }).unref();
+  } catch (err) {
+    console.warn(`  ⚠ 自动打开浏览器失败:`, err instanceof Error ? err.message : String(err));
   }
-  if (tgConfig.enabled && tgConfig.botToken) {
-    console.log(`✓ TG bot 已启动 (chatId=${tgConfig.chatId || "未配置"})`);
-  } else {
-    console.log(`  TG bot 未启用（监控页右上角配置）`);
-  }
-});
+}
+
+listenWithRetry(PORT_PREFERRED, PORT_MAX_RETRY);
 
 process.on("SIGINT", () => {
   console.log("\n[monitor] 收到 SIGINT，退出");

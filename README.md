@@ -43,9 +43,13 @@ npm start
 # 或: ./start.sh
 ```
 
-打开 http://localhost:8080 即可看到所有机器状态。
+启动后**自动打开浏览器**到 http://localhost:8080（mac/Win/Linux 通用）。
 
-环境变量 `MONITOR_PORT` 可改监听端口（默认 8080）。
+环境变量：
+- `MONITOR_PORT` — 改监听端口（默认 8080）
+- `MONITOR_NO_OPEN=1` — 禁用自动打开浏览器
+
+如果默认端口被占用，会**自动 +1 重试**（最多 20 次），命令行会打印实际监听端口。
 
 ## Telegram 配置（可选）
 
