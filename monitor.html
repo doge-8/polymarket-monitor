@@ -1,0 +1,1134 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Polymarket 多账号监控</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
+    background: #0d1117;
+    color: #e6edf3;
+    padding: 16px;
+    min-height: 100vh;
+  }
+
+  /* 顶部汇总条 */
+  header {
+    display: flex; align-items: baseline; justify-content: space-between;
+    margin-bottom: 16px; padding: 12px 16px;
+    background: rgba(255,255,255,0.025);
+    border: 1px solid rgba(148,163,184,0.12);
+    border-radius: 8px;
+  }
+  header h1 { font-size: 14px; font-weight: 600; color: #f0a500; }
+  .summary { display: flex; gap: 18px; font-size: 12px; }
+  .summary span b { color: #f0a500; margin-left: 4px; font-weight: 600; }
+  .summary .pos b { color: #3fb950; }
+  .summary .neg b { color: #f85149; }
+  .summary .gray b { color: #8b96a8; }
+
+  /* 卡片墙 */
+  #cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+    gap: 12px;
+  }
+
+  .card {
+    background: rgba(255,255,255,0.025);
+    border: 1px solid rgba(148,163,184,0.12);
+    border-radius: 8px;
+    padding: 12px 14px;
+    transition: border-color 0.15s, transform 0.15s;
+    cursor: default;
+    position: relative;
+  }
+  .card:hover { transform: translateY(-1px); }
+  .card.health-ok    { border-left: 3px solid #3fb950; }
+  .card.health-warn  { border-left: 3px solid #f0a500; }
+  .card.health-error { border-left: 3px solid #f85149; }
+  .card.health-dead  { border-left: 3px solid #555; opacity: 0.6; }
+  .card.stale        { opacity: 0.75; }
+  .stale-tag {
+    display: inline-block; margin-left: 6px; padding: 1px 5px;
+    font-size: 9px; color: #f0a500;
+    background: rgba(240,165,0,0.1); border-radius: 3px;
+  }
+  .market-tag {
+    display: inline-block; margin-left: 6px; padding: 1px 6px;
+    font-size: 10px; color: #58a6ff;
+    background: rgba(88,166,255,0.08);
+    border: 1px solid rgba(88,166,255,0.2);
+    border-radius: 3px;
+    font-weight: 500;
+  }
+
+  /* 卡片头：账号名 + 端口 + 打开按钮 */
+  .card-head {
+    display: flex; justify-content: space-between; align-items: center;
+    margin-bottom: 8px; padding-bottom: 8px;
+    border-bottom: 1px dashed rgba(148,163,184,0.12);
+  }
+  .card-name { font-size: 13px; font-weight: 600; color: #e6edf3; }
+  .card-port { color: #6a737d; font-size: 10px; margin-left: 6px; }
+  .card-open {
+    padding: 3px 10px; font-size: 10px;
+    background: rgba(244,183,64,0.1);
+    border: 1px solid rgba(244,183,64,0.3);
+    color: #d29922;
+    border-radius: 4px;
+    text-decoration: none;
+    transition: background 0.15s;
+  }
+  .card-open:hover { background: rgba(244,183,64,0.2); }
+
+  /* 主信息行（4 列网格）*/
+  .card-main {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px 12px;
+    font-size: 11px;
+  }
+  .card-main .lbl { color: #6a737d; font-size: 9px; letter-spacing: 0.04em; text-transform: uppercase; }
+  .card-main .val { color: #e6edf3; font-size: 13px; font-weight: 600; margin-top: 1px; }
+  .card-main .val.pos { color: #3fb950; }
+  .card-main .val.neg { color: #f85149; }
+  .card-main .val.gray { color: #555; }
+  .card-main .val.warn { color: #f0a500; }
+
+  /* 副信息行 */
+  .card-sub {
+    margin-top: 8px; padding-top: 8px;
+    border-top: 1px dashed rgba(148,163,184,0.12);
+    display: flex; justify-content: space-between;
+    font-size: 10px;
+    color: #8b96a8;
+  }
+  .card-sub .strat { color: #58a6ff; font-weight: 600; }
+  .card-sub .ws-ok { color: #3fb950; }
+  .card-sub .ws-bad { color: #f85149; }
+
+  /* 错误卡片：连不上 */
+  .card-err {
+    color: #f85149;
+    font-size: 11px;
+    text-align: center;
+    padding: 16px 0;
+  }
+
+  /* 加载中 */
+  #loading {
+    text-align: center; padding: 40px;
+    color: #6a737d; font-size: 12px;
+  }
+
+  /* 管理账号按钮（汇总条里） */
+  .manage-toggle {
+    background: none; border: 1px solid rgba(148,163,184,0.2);
+    color: #8b96a8; padding: 4px 10px; border-radius: 4px;
+    cursor: pointer; font-size: 11px; margin-left: 8px;
+  }
+  .manage-toggle:hover { color: #d29922; border-color: rgba(244,183,64,0.3); }
+
+  /* 模态框 */
+  .modal-mask {
+    display: none; position: fixed; inset: 0;
+    background: rgba(0,0,0,0.55); z-index: 100;
+    align-items: flex-start; justify-content: center;
+    padding: 60px 20px;
+  }
+  .modal-mask.open { display: flex; }
+  .modal {
+    background: #161b22;
+    border: 1px solid rgba(148,163,184,0.15);
+    border-radius: 10px;
+    width: 100%; max-width: 720px;
+    max-height: calc(100vh - 120px);
+    display: flex; flex-direction: column;
+    box-shadow: 0 12px 40px rgba(0,0,0,0.5);
+  }
+  .modal-head {
+    padding: 14px 18px; display: flex; align-items: center; justify-content: space-between;
+    border-bottom: 1px solid rgba(148,163,184,0.1);
+  }
+  .modal-head h2 { font-size: 14px; font-weight: 600; color: #e6edf3; }
+  .modal-head .hint { color: #6a737d; font-size: 10px; margin-left: 10px; font-weight: 400; }
+  .modal-close {
+    background: none; border: none; color: #8b96a8;
+    font-size: 18px; cursor: pointer; line-height: 1; padding: 4px 8px;
+  }
+  .modal-close:hover { color: #f85149; }
+  .modal-body { padding: 12px 18px; overflow-y: auto; flex: 1; }
+  .modal-foot {
+    padding: 12px 18px; display: flex; gap: 8px; align-items: center;
+    border-top: 1px solid rgba(148,163,184,0.1);
+  }
+
+  /* 管理表格 */
+  .manage-table { width: 100%; font-size: 12px; border-collapse: collapse; }
+  .manage-table th {
+    color: #6a737d; text-align: left; padding: 6px 8px;
+    font-weight: 500; font-size: 10px; letter-spacing: 0.04em;
+    text-transform: uppercase; border-bottom: 1px solid rgba(148,163,184,0.1);
+  }
+  .manage-row { border-bottom: 1px solid rgba(148,163,184,0.05); }
+  .manage-row:hover { background: rgba(255,255,255,0.02); }
+  .manage-row.dragging { opacity: 0.4; }
+  .manage-row.drag-over { background: rgba(244,183,64,0.06); }
+  .manage-table td { padding: 6px 8px; vertical-align: middle; }
+
+  .drag-handle {
+    color: #555; cursor: grab; user-select: none;
+    font-size: 14px; padding: 0 2px;
+  }
+  .drag-handle:active { cursor: grabbing; }
+
+  .status-dot {
+    display: inline-block; width: 8px; height: 8px;
+    border-radius: 50%; margin-right: 6px; vertical-align: middle;
+  }
+  .status-dot.ok { background: #3fb950; box-shadow: 0 0 6px rgba(63,185,80,0.5); }
+  .status-dot.bad { background: #f85149; }
+  .status-dot.unknown { background: #555; }
+  .status-text { font-size: 10px; color: #8b96a8; vertical-align: middle; }
+
+  .manage-table input {
+    background: rgba(0,0,0,0.3); border: 1px solid rgba(148,163,184,0.15);
+    color: #e6edf3; padding: 6px 10px; border-radius: 4px; font-size: 12px;
+    width: 100%; box-sizing: border-box; transition: border-color 0.15s;
+  }
+  .manage-table input:focus { outline: none; border-color: rgba(244,183,64,0.5); }
+  .manage-table input.invalid { border-color: rgba(248,81,73,0.5); }
+
+  .row-actions { display: flex; gap: 4px; justify-content: flex-end; }
+  .icon-btn {
+    background: none; border: 1px solid rgba(148,163,184,0.2);
+    color: #8b96a8; padding: 4px 8px; border-radius: 3px;
+    cursor: pointer; font-size: 10px;
+  }
+  .icon-btn:hover { color: #d29922; border-color: rgba(244,183,64,0.3); }
+  .icon-btn.testing { color: #d29922; border-color: rgba(244,183,64,0.3); }
+  .icon-btn.danger { color: #f85149; border-color: rgba(248,81,73,0.3); }
+  .icon-btn.danger:hover { background: rgba(248,81,73,0.1); }
+  .icon-btn.danger.confirm { background: rgba(248,81,73,0.2); color: #ff7b73; }
+
+  .empty-tip {
+    text-align: center; color: #6a737d; font-size: 11px;
+    padding: 30px; font-style: italic;
+  }
+
+  .btn-add {
+    background: rgba(63,185,80,0.1); border: 1px solid rgba(63,185,80,0.3);
+    color: #3fb950; padding: 6px 14px; border-radius: 4px;
+    cursor: pointer; font-size: 11px;
+  }
+  .btn-add:hover { background: rgba(63,185,80,0.18); }
+  .btn-save {
+    background: rgba(244,183,64,0.15); border: 1px solid rgba(244,183,64,0.4);
+    color: #d29922; padding: 6px 18px; border-radius: 4px;
+    cursor: pointer; font-size: 11px; font-weight: 600;
+  }
+  .btn-save.dirty { background: rgba(244,183,64,0.3); box-shadow: 0 0 0 2px rgba(244,183,64,0.15); }
+  .btn-save:disabled { opacity: 0.4; cursor: not-allowed; }
+
+  .manage-msg { font-size: 11px; color: #8b96a8; margin-left: auto; }
+  .manage-msg.ok { color: #3fb950; }
+  .manage-msg.err { color: #f85149; }
+  .manage-msg.dirty { color: #d29922; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>📊 Polymarket 多账号监控</h1>
+  <div class="summary">
+    <span class="gray">机器<b id="sum-total">—</b></span>
+    <span class="gray">在线<b id="sum-online">—</b></span>
+    <span class="gray">离线<b id="sum-offline">—</b></span>
+    <span class="gray">总余额<b id="sum-usdc">—</b></span>
+    <span id="sum-pnl-wrap" class="gray">今日盈亏<b id="sum-pnl">—</b></span>
+    <span class="gray">总笔数<b id="sum-count">—</b></span>
+    <span class="gray">总胜率<b id="sum-winrate">—</b></span>
+    <span class="gray">下次刷新<b id="sum-refresh">5s</b></span>
+    <button class="manage-toggle" id="open-all" title="新标签打开所有账号">↗ 打开全部</button>
+    <button class="manage-toggle" id="tg-toggle" title="Telegram 推送配置">📡 TG</button>
+    <button class="manage-toggle" id="manage-toggle" title="管理账号 (M)">⚙ 管理</button>
+  </div>
+</header>
+
+<div id="loading">加载账号列表中...</div>
+<div id="cards"></div>
+
+<!-- 管理账号模态框 -->
+<div class="modal-mask" id="manage-mask">
+  <div class="modal" role="dialog" aria-labelledby="manage-title">
+    <div class="modal-head">
+      <div>
+        <h2 id="manage-title" style="display:inline">⚙ 管理账号</h2>
+        <span class="hint">拖动 ⋮⋮ 排序 · Enter 新增行 · Esc 关闭</span>
+      </div>
+      <button class="modal-close" id="manage-cancel" title="关闭 (Esc)">✕</button>
+    </div>
+    <div class="modal-body">
+      <table class="manage-table">
+        <thead>
+          <tr>
+            <th style="width:24px"></th>
+            <th style="width:18%">状态</th>
+            <th style="width:36%">名称</th>
+            <th style="width:18%">端口</th>
+            <th style="width:auto"></th>
+          </tr>
+        </thead>
+        <tbody id="manage-tbody"></tbody>
+      </table>
+      <div class="empty-tip" id="manage-empty" style="display:none">
+        暂无账号，点击下方「+ 新增账号」开始
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn-add" id="manage-add">+ 新增账号</button>
+      <span class="manage-msg" id="manage-msg"></span>
+      <button class="btn-save" id="manage-save">保存</button>
+    </div>
+  </div>
+</div>
+
+<!-- TG 配置模态框 -->
+<div class="modal-mask" id="tg-mask">
+  <div class="modal" role="dialog" aria-labelledby="tg-title" style="max-width:560px">
+    <div class="modal-head">
+      <div>
+        <h2 id="tg-title" style="display:inline">📡 Telegram 推送</h2>
+        <span class="hint">在 TG 上输入 /status 即可查询监控总览</span>
+      </div>
+      <button class="modal-close" id="tg-close" title="关闭 (Esc)">✕</button>
+    </div>
+    <div class="modal-body">
+      <div style="display:grid;grid-template-columns:auto 1fr;gap:10px 12px;align-items:center;font-size:12px">
+        <label style="color:#8b96a8">启用</label>
+        <label style="display:flex;align-items:center;gap:6px;cursor:pointer">
+          <input type="checkbox" id="tg-enabled" style="cursor:pointer">
+          <span style="font-size:11px;color:#6a737d">勾选后 bot 才会响应命令</span>
+        </label>
+
+        <label style="color:#8b96a8">Bot Token</label>
+        <input type="text" id="tg-token" placeholder="123456:AAH..."
+               style="background:rgba(0,0,0,0.3);border:1px solid rgba(148,163,184,0.15);
+                      color:#e6edf3;padding:6px 10px;border-radius:4px;font-size:12px;font-family:monospace">
+
+        <label style="color:#8b96a8">Chat ID</label>
+        <div style="display:flex;gap:6px">
+          <input type="text" id="tg-chatid" placeholder="先在 TG 给 bot 发条消息，再点抓取"
+                 style="background:rgba(0,0,0,0.3);border:1px solid rgba(148,163,184,0.15);
+                        color:#e6edf3;padding:6px 10px;border-radius:4px;font-size:12px;flex:1">
+          <button class="icon-btn" id="tg-auto" style="white-space:nowrap">↻ 抓取</button>
+        </div>
+      </div>
+
+      <div style="margin-top:14px;padding:10px 12px;background:rgba(88,166,255,0.05);
+                  border-left:3px solid rgba(88,166,255,0.4);font-size:11px;color:#8b96a8;line-height:1.6">
+        <div style="color:#58a6ff;margin-bottom:4px;font-weight:600">使用方法</div>
+        1. 在 <a href="https://t.me/BotFather" target="_blank" style="color:#58a6ff">@BotFather</a> 创建 bot 拿到 token<br>
+        2. 在 TG 里搜你的 bot 并发任意消息（必须，否则抓不到 chat_id）<br>
+        3. 填入 token → 点「↻ 抓取」自动获取 chat_id → 勾选启用 → 保存<br>
+        4. 在 TG 里发 /status 查看总览，/d &lt;账号名&gt; 查单账号
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button class="icon-btn" id="tg-test">📤 发测试消息</button>
+      <span class="manage-msg" id="tg-msg"></span>
+      <button class="btn-save" id="tg-save">保存</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const REFRESH_MS = 5000;
+
+let accounts = [];
+let lastStates = {};   // port → state（缓存上次成功的）
+let lastStateAt = {};  // port → 上次成功时间戳
+let failCount = {};    // port → 连续失败次数
+let countdownTimer = null;
+const FAIL_TOLERATE = 2; // 连续失败 ≥ 该次数才标记离线
+
+// 健康度判断：返回 "ok" | "warn" | "error" | "dead"
+function judgeHealth(state) {
+  if (!state) return "dead";
+  // 401 认证失败 → error
+  if (state.usdc == null && state.usdcAllowanceStatus === "未授权") return "error";
+  // WS 不全连 → warn
+  const ws = state.wsStatus || {};
+  const wsAllOk = ws.user && ws.market && ws.chainlink && ws.binance;
+  if (!wsAllOk) return "warn";
+  return "ok";
+}
+
+function fmtTime(ts) {
+  if (!ts) return "—";
+  const diff = Date.now() - ts;
+  const s = Math.floor(diff / 1000);
+  if (s < 60) return s + "s 前";
+  if (s < 3600) return Math.floor(s / 60) + "分前";
+  if (s < 86400) return Math.floor(s / 3600) + "时前";
+  return Math.floor(s / 86400) + "天前";
+}
+
+function fmtUsdc(v) {
+  if (v == null || !Number.isFinite(v)) return "—";
+  return "$" + v.toFixed(2);
+}
+
+function fmtSize(v) {
+  if (!v || v < 0.01) return "0";
+  return v.toFixed(2);
+}
+
+// 获取今日盈亏 + 胜率 + 24h 成交数（从 state.pmPnl 派生）
+function extractPnlMetrics(state) {
+  const pnl = state.pmPnl;
+  if (!pnl) return { todayPnl: null, winRate: null, todayCount: null, todayClosedCount: null, todayWins: null };
+  return {
+    todayPnl: typeof pnl.todayPnl === "number" ? pnl.todayPnl : null,
+    winRate: typeof pnl.todayWinRate === "number" ? pnl.todayWinRate : null,
+    todayCount: typeof pnl.todayCount === "number" ? pnl.todayCount : null,
+    todayClosedCount: typeof pnl.todayClosedCount === "number" ? pnl.todayClosedCount : null,
+    todayWins: typeof pnl.todayWins === "number" ? pnl.todayWins : null,
+  };
+}
+
+function renderCard(account, state, error, stale) {
+  const card = document.createElement("div");
+  card.className = "card";
+
+  // 错误状态
+  if (error) {
+    card.classList.add("health-dead");
+    const head = document.createElement("div");
+    head.className = "card-head";
+    const left = document.createElement("div");
+    const nameSpan = document.createElement("span");
+    nameSpan.className = "card-name";
+    nameSpan.textContent = account.name;
+    const portSpan = document.createElement("span");
+    portSpan.className = "card-port";
+    portSpan.textContent = ":" + account.port;
+    left.append(nameSpan, portSpan);
+    const link = document.createElement("a");
+    link.className = "card-open";
+    link.href = "http://localhost:" + account.port;
+    link.target = "_blank";
+    link.rel = "noopener";
+    link.textContent = "打开 ↗";
+    head.append(left, link);
+    const errDiv = document.createElement("div");
+    errDiv.className = "card-err";
+    errDiv.textContent = "⚠ " + error;
+    card.append(head, errDiv);
+    return card;
+  }
+
+  if (stale) card.classList.add("stale");
+  const health = judgeHealth(state);
+  card.classList.add("health-" + health);
+
+  // 提取数据
+  const usdc = state.usdc;
+  const upPos = state.upLocalSize || 0;
+  const dnPos = state.downLocalSize || 0;
+  const lastTrade = state.lastTradeAt;
+  const stratState = state.strategy?.state || "—";
+  const stratActive = state.strategy?.activeStrategy || null;
+  const ws = state.wsStatus || {};
+  const wsAllOk = ws.user && ws.market && ws.chainlink && ws.binance;
+  const accName = state.accountName || account.name;
+  const { todayPnl, winRate, todayCount, todayClosedCount, todayWins } = extractPnlMetrics(state);
+
+  // 策略状态文本
+  let stratLabel;
+  if (stratActive) {
+    stratLabel = `${String(stratActive).toUpperCase()}·${stratState}`;
+  } else {
+    const enabled = state.strategyConfig?.enabled || {};
+    const enabledKeys = Object.keys(enabled).filter(k => enabled[k]).map(k => k.toUpperCase());
+    const enabledStr = enabledKeys.length ? enabledKeys.join(" ") : "未启用";
+    stratLabel = `${enabledStr} · ${stratState}`;
+  }
+
+  // —— 卡片头部 ——
+  const head = document.createElement("div");
+  head.className = "card-head";
+  const headLeft = document.createElement("div");
+  const nameEl = document.createElement("span");
+  nameEl.className = "card-name";
+  nameEl.textContent = accName;
+  const portEl = document.createElement("span");
+  portEl.className = "card-port";
+  portEl.textContent = ":" + account.port;
+  headLeft.append(nameEl, portEl);
+  const marketName = state.activeMarket?.displayName;
+  if (typeof marketName === "string" && marketName) {
+    const mt = document.createElement("span");
+    mt.className = "market-tag";
+    mt.textContent = marketName;
+    headLeft.append(mt);
+  }
+  if (stale) {
+    const tag = document.createElement("span");
+    tag.className = "stale-tag";
+    tag.textContent = "刷新中";
+    headLeft.append(tag);
+  }
+  const linkEl = document.createElement("a");
+  linkEl.className = "card-open";
+  linkEl.href = "http://localhost:" + account.port;
+  linkEl.target = "_blank";
+  linkEl.rel = "noopener";
+  linkEl.textContent = "打开 ↗";
+  head.append(headLeft, linkEl);
+
+  // —— 主信息 4 格（用 helper） ——
+  function makeCell(label, valText, valClass, extraEl) {
+    const cell = document.createElement("div");
+    const lbl = document.createElement("div");
+    lbl.className = "lbl";
+    lbl.textContent = label;
+    const val = document.createElement("div");
+    val.className = "val" + (valClass ? " " + valClass : "");
+    val.textContent = valText;
+    if (extraEl) val.append(extraEl);
+    cell.append(lbl, val);
+    return cell;
+  }
+
+  const main = document.createElement("div");
+  main.className = "card-main";
+
+  main.append(makeCell(
+    "USDC",
+    fmtUsdc(usdc),
+    usdc != null && usdc > 0 ? "" : "gray"
+  ));
+
+  main.append(makeCell(
+    "今日盈亏",
+    todayPnl == null ? "—" : (todayPnl >= 0 ? "+" : "") + "$" + todayPnl.toFixed(2),
+    todayPnl == null ? "gray" : todayPnl >= 0 ? "pos" : "neg"
+  ));
+
+  // 持仓单独构造（双色）
+  const posCell = document.createElement("div");
+  const posLbl = document.createElement("div");
+  posLbl.className = "lbl";
+  posLbl.textContent = "持仓 涨/跌";
+  const posWrap = document.createElement("div");
+  if (upPos > 0.01 || dnPos > 0.01) {
+    const upEl = document.createElement("span");
+    upEl.className = "val pos";
+    upEl.textContent = fmtSize(upPos);
+    const slash = document.createElement("span");
+    slash.className = "lbl";
+    slash.textContent = " / ";
+    const dnEl = document.createElement("span");
+    dnEl.className = "val neg";
+    dnEl.textContent = fmtSize(dnPos);
+    posWrap.append(upEl, slash, dnEl);
+  } else {
+    const noEl = document.createElement("span");
+    noEl.className = "val gray";
+    noEl.textContent = "无持仓";
+    posWrap.append(noEl);
+  }
+  posCell.append(posLbl, posWrap);
+  main.append(posCell);
+
+  // 胜率（带 胜/已平仓 小字）
+  const cntSpan = document.createElement("span");
+  cntSpan.style.cssText = "color:#6a737d;font-size:10px;margin-left:4px;font-weight:400";
+  cntSpan.textContent = (todayWins != null && todayClosedCount != null)
+    ? `(${todayWins}/${todayClosedCount})`
+    : "";
+  main.append(makeCell(
+    "今日胜率",
+    winRate == null ? "—" : (winRate * 100).toFixed(0) + "%",
+    winRate == null ? "gray" : winRate >= 0.5 ? "pos" : "neg",
+    cntSpan
+  ));
+
+  // —— 副信息 ——
+  const sub = document.createElement("div");
+  sub.className = "card-sub";
+  const stratSpan = document.createElement("span");
+  stratSpan.className = "strat";
+  stratSpan.textContent = stratLabel;
+  const tradeSpan = document.createElement("span");
+  tradeSpan.textContent = "最近成交 " + fmtTime(lastTrade);
+  const wsSpan = document.createElement("span");
+  wsSpan.className = wsAllOk ? "ws-ok" : "ws-bad";
+  wsSpan.textContent = wsAllOk ? "● WS" : "○ WS";
+  sub.append(stratSpan, tradeSpan, wsSpan);
+
+  card.append(head, main, sub);
+  return card;
+}
+
+async function fetchOne(account) {
+  try {
+    const r = await fetch(`/api/proxy?port=${account.port}`);
+    if (!r.ok) {
+      const errBody = await r.json().catch(() => ({}));
+      throw new Error(errBody.detail || `HTTP ${r.status}`);
+    }
+    const state = await r.json();
+    lastStates[account.port] = state;
+    lastStateAt[account.port] = Date.now();
+    failCount[account.port] = 0;
+    return { account, state, error: null, stale: false };
+  } catch (e) {
+    failCount[account.port] = (failCount[account.port] || 0) + 1;
+    // 单次失败：若有最近缓存（<60s），用缓存渲染并标记 stale，避免卡片频繁闪
+    const cached = lastStates[account.port];
+    const cachedAge = Date.now() - (lastStateAt[account.port] || 0);
+    if (failCount[account.port] < FAIL_TOLERATE && cached && cachedAge < 60_000) {
+      return { account, state: cached, error: null, stale: true };
+    }
+    return { account, state: null, error: e.message || "连不上", stale: false };
+  }
+}
+
+let refreshTimer = null;
+async function refresh() {
+  const results = await Promise.all(accounts.map(fetchOne));
+  renderAll(results);
+  // refresh 完成后对齐倒计时 + 安排下一次（避免漂移）
+  resetCountdown();
+  if (refreshTimer) clearTimeout(refreshTimer);
+  refreshTimer = setTimeout(refresh, REFRESH_MS);
+}
+
+function renderAll(results) {
+  const cards = document.getElementById("cards");
+  const loading = document.getElementById("loading");
+  loading.style.display = "none";
+  cards.innerHTML = "";
+
+  let online = 0, offline = 0, totalUsdc = 0, totalPnl = 0;
+  let totalCount = 0, totalClosed = 0, totalWins = 0;
+  for (const r of results) {
+    cards.appendChild(renderCard(r.account, r.state, r.error, r.stale));
+    if (r.state) {
+      online++;
+      if (typeof r.state.usdc === "number") totalUsdc += r.state.usdc;
+      const m = extractPnlMetrics(r.state);
+      if (m.todayPnl != null) totalPnl += m.todayPnl;
+      if (m.todayCount != null) totalCount += m.todayCount;
+      if (m.todayClosedCount != null) totalClosed += m.todayClosedCount;
+      if (m.todayWins != null) totalWins += m.todayWins;
+    } else {
+      offline++;
+    }
+  }
+
+  document.getElementById("sum-total").textContent = results.length;
+  document.getElementById("sum-online").textContent = online;
+  document.getElementById("sum-offline").textContent = offline;
+  document.getElementById("sum-usdc").textContent = "$" + totalUsdc.toFixed(2);
+  const pnlEl = document.getElementById("sum-pnl");
+  pnlEl.textContent = (totalPnl >= 0 ? "+" : "") + "$" + totalPnl.toFixed(2);
+  const wrap = document.getElementById("sum-pnl-wrap");
+  wrap.className = totalPnl >= 0 ? "pos" : "neg";
+  document.getElementById("sum-count").textContent = totalCount;
+  const winRateEl = document.getElementById("sum-winrate");
+  if (totalClosed > 0) {
+    winRateEl.textContent = ((totalWins / totalClosed) * 100).toFixed(0) + "% (" + totalWins + "/" + totalClosed + ")";
+  } else {
+    winRateEl.textContent = "—";
+  }
+}
+
+let countdownLeft = REFRESH_MS / 1000;
+function resetCountdown() {
+  countdownLeft = REFRESH_MS / 1000;
+  document.getElementById("sum-refresh").textContent = countdownLeft + "s";
+}
+function startCountdown() {
+  if (countdownTimer) clearInterval(countdownTimer);
+  resetCountdown();
+  countdownTimer = setInterval(() => {
+    countdownLeft -= 1;
+    document.getElementById("sum-refresh").textContent = (countdownLeft > 0 ? countdownLeft : 0) + "s";
+  }, 1000);
+}
+
+// ── 管理面板 ──
+let draftAccounts = [];   // 编辑中的副本
+let serverSnapshot = "";  // 上次保存后的快照（用于脏检测）
+let dragSrcIdx = null;
+let pendingDelIdx = null; // 待二次确认删除的行
+
+function snapshot(arr) {
+  return JSON.stringify(arr.map(a => ({ name: a.name || "", port: +a.port || 0 })));
+}
+function isDirty() {
+  return snapshot(draftAccounts) !== serverSnapshot;
+}
+
+function escapeHtml(s) {
+  return String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+function rowStatus(port) {
+  // 拿当前刷新结果的状态
+  const ts = lastStateAt[port];
+  if (ts && Date.now() - ts < 30_000) return { kind: "ok", text: "在线" };
+  if (failCount[port] >= 1) return { kind: "bad", text: "离线" };
+  return { kind: "unknown", text: "未知" };
+}
+
+function renderManageRows() {
+  const tbody = document.getElementById("manage-tbody");
+  const empty = document.getElementById("manage-empty");
+  tbody.innerHTML = "";
+
+  if (draftAccounts.length === 0) {
+    empty.style.display = "block";
+  } else {
+    empty.style.display = "none";
+    // 端口重复检测
+    const portCount = {};
+    draftAccounts.forEach(a => {
+      const p = +a.port || 0;
+      if (p > 0) portCount[p] = (portCount[p] || 0) + 1;
+    });
+
+    draftAccounts.forEach((a, idx) => {
+      const st = rowStatus(a.port);
+      const portDup = (+a.port > 0) && portCount[+a.port] > 1;
+      const portInvalid = !a.port || a.port < 1 || a.port > 65535;
+      const nameInvalid = !(a.name || "").trim();
+      const isDelConfirm = pendingDelIdx === idx;
+
+      const tr = document.createElement("tr");
+      tr.className = "manage-row";
+      tr.dataset.idx = idx;
+      tr.innerHTML = `
+        <td><span class="drag-handle" draggable="true" title="拖动此处排序">⋮⋮</span></td>
+        <td>
+          <span class="status-dot ${st.kind}"></span>
+          <span class="status-text">${st.text}</span>
+        </td>
+        <td>
+          <input type="text" value="${escapeHtml(a.name)}" data-idx="${idx}" data-field="name"
+                 placeholder="账号名" class="${nameInvalid ? "invalid" : ""}">
+        </td>
+        <td>
+          <input type="number" value="${a.port || ""}" data-idx="${idx}" data-field="port"
+                 placeholder="端口" min="1" max="65535"
+                 class="${(portInvalid || portDup) ? "invalid" : ""}"
+                 title="${portDup ? "端口重复" : ""}">
+        </td>
+        <td>
+          <div class="row-actions">
+            <button class="icon-btn" data-act="open" data-idx="${idx}" title="新窗口打开" ${portInvalid ? "disabled" : ""}>↗ 打开</button>
+            <button class="icon-btn ${isDelConfirm ? "danger confirm" : "danger"}" data-act="del" data-idx="${idx}">
+              ${isDelConfirm ? "确认?" : "删除"}
+            </button>
+          </div>
+        </td>
+      `;
+      tbody.appendChild(tr);
+    });
+  }
+
+  // 输入绑定（不重渲，只在本行/重复行上更新红框，避免焦点丢失）
+  tbody.querySelectorAll("input").forEach(inp => {
+    inp.addEventListener("input", () => {
+      const idx = +inp.dataset.idx;
+      const field = inp.dataset.field;
+      if (field === "port") draftAccounts[idx].port = +inp.value || 0;
+      else draftAccounts[idx].name = inp.value;
+      pendingDelIdx = null;
+      updateDirtyState();
+      if (field === "port") refreshPortValidity();
+      else refreshNameValidity(idx);
+    });
+  });
+
+  // 操作按钮
+  tbody.querySelectorAll("button[data-act]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const idx = +btn.dataset.idx;
+      const act = btn.dataset.act;
+      if (act === "open") {
+        const port = draftAccounts[idx].port;
+        if (port) window.open(`http://localhost:${port}`, "_blank");
+      } else if (act === "del") {
+        if (pendingDelIdx === idx) {
+          draftAccounts.splice(idx, 1);
+          pendingDelIdx = null;
+          renderManageRows();
+          updateDirtyState();
+        } else {
+          pendingDelIdx = idx;
+          renderManageRows();
+          // 5s 后自动取消
+          setTimeout(() => {
+            if (pendingDelIdx === idx) { pendingDelIdx = null; renderManageRows(); }
+          }, 5000);
+        }
+      }
+    });
+  });
+
+  // 拖拽排序：只有 ⋮⋮ 把手能发起拖拽
+  tbody.querySelectorAll(".drag-handle").forEach(handle => {
+    const row = handle.closest(".manage-row");
+    handle.addEventListener("dragstart", e => {
+      dragSrcIdx = +row.dataset.idx;
+      row.classList.add("dragging");
+      e.dataTransfer.effectAllowed = "move";
+      e.dataTransfer.setData("text/plain", String(dragSrcIdx));
+    });
+    handle.addEventListener("dragend", () => {
+      row.classList.remove("dragging");
+      tbody.querySelectorAll(".drag-over").forEach(r => r.classList.remove("drag-over"));
+      dragSrcIdx = null;
+    });
+  });
+  // 整行接受 drop 目标（这样从把手拖出去后整行都能落）
+  tbody.querySelectorAll(".manage-row").forEach(row => {
+    row.addEventListener("dragover", e => {
+      if (dragSrcIdx == null) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "move";
+      tbody.querySelectorAll(".drag-over").forEach(r => r.classList.remove("drag-over"));
+      row.classList.add("drag-over");
+    });
+    row.addEventListener("drop", e => {
+      if (dragSrcIdx == null) return;
+      e.preventDefault();
+      const tgt = +row.dataset.idx;
+      if (dragSrcIdx === tgt) return;
+      const [moved] = draftAccounts.splice(dragSrcIdx, 1);
+      draftAccounts.splice(tgt, 0, moved);
+      dragSrcIdx = null;
+      renderManageRows();
+      updateDirtyState();
+    });
+  });
+}
+
+function refreshPortValidity() {
+  // 重新计算端口重复 + 越界，更新所有端口输入框的 invalid class
+  const tbody = document.getElementById("manage-tbody");
+  const portCount = {};
+  draftAccounts.forEach(a => {
+    const p = +a.port || 0;
+    if (p > 0) portCount[p] = (portCount[p] || 0) + 1;
+  });
+  tbody.querySelectorAll("input[data-field='port']").forEach(inp => {
+    const idx = +inp.dataset.idx;
+    const port = +draftAccounts[idx].port || 0;
+    const dup = port > 0 && portCount[port] > 1;
+    const invalid = !port || port < 1 || port > 65535;
+    inp.classList.toggle("invalid", dup || invalid);
+    inp.title = dup ? "端口重复" : "";
+    // 同步打开按钮的 disabled 状态
+    const openBtn = inp.closest("tr").querySelector("button[data-act='open']");
+    if (openBtn) openBtn.disabled = invalid;
+  });
+}
+
+function refreshNameValidity(idx) {
+  const inp = document.querySelector(`#manage-tbody input[data-field='name'][data-idx='${idx}']`);
+  if (!inp) return;
+  const invalid = !(draftAccounts[idx].name || "").trim();
+  inp.classList.toggle("invalid", invalid);
+}
+
+function updateDirtyState() {
+  const dirty = isDirty();
+  const saveBtn = document.getElementById("manage-save");
+  saveBtn.classList.toggle("dirty", dirty);
+  const msg = document.getElementById("manage-msg");
+  if (dirty && !msg.classList.contains("err")) {
+    msg.textContent = "有未保存的更改";
+    msg.className = "manage-msg dirty";
+  } else if (!dirty && msg.classList.contains("dirty")) {
+    msg.textContent = "";
+    msg.className = "manage-msg";
+  }
+}
+
+function setManageMsg(text, kind) {
+  const el = document.getElementById("manage-msg");
+  el.textContent = text;
+  el.className = "manage-msg" + (kind ? " " + kind : "");
+  if (kind === "ok") setTimeout(() => {
+    if (el.classList.contains("ok")) {
+      el.textContent = ""; el.className = "manage-msg";
+      updateDirtyState();
+    }
+  }, 2500);
+}
+
+function openManage() {
+  draftAccounts = accounts.map(a => ({ ...a }));
+  serverSnapshot = snapshot(draftAccounts);
+  pendingDelIdx = null;
+  document.getElementById("manage-mask").classList.add("open");
+  renderManageRows();
+  setManageMsg("");
+  // 自动聚焦第一个输入框
+  setTimeout(() => {
+    const first = document.querySelector("#manage-tbody input");
+    if (first) first.focus();
+  }, 50);
+}
+
+function closeManage(force) {
+  if (!force && isDirty()) {
+    if (!confirm("有未保存的更改，确定关闭？")) return;
+  }
+  document.getElementById("manage-mask").classList.remove("open");
+  pendingDelIdx = null;
+}
+
+function addAccountRow() {
+  draftAccounts.push({ name: "", port: 0 });
+  renderManageRows();
+  updateDirtyState();
+  // 焦点放到新行的名称输入框
+  setTimeout(() => {
+    const inputs = document.querySelectorAll("#manage-tbody input[data-field='name']");
+    const last = inputs[inputs.length - 1];
+    if (last) last.focus();
+  }, 0);
+}
+
+async function saveAccounts() {
+  // 前端预校验
+  const errs = [];
+  const seen = new Set();
+  draftAccounts.forEach((a, i) => {
+    const name = (a.name || "").trim();
+    const port = +a.port || 0;
+    if (!name) errs.push(`第 ${i + 1} 行：名称不能为空`);
+    if (port < 1 || port > 65535) errs.push(`第 ${i + 1} 行：端口越界`);
+    if (seen.has(port)) errs.push(`端口 ${port} 重复`);
+    seen.add(port);
+  });
+  if (errs.length) {
+    setManageMsg(errs[0], "err");
+    return;
+  }
+
+  const btn = document.getElementById("manage-save");
+  btn.disabled = true;
+  setManageMsg("保存中…");
+  try {
+    const r = await fetch("/api/accounts", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(draftAccounts),
+    });
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.detail || data.error || "未知错误");
+    accounts = data;
+    draftAccounts = data.map(a => ({ ...a }));
+    serverSnapshot = snapshot(draftAccounts);
+    // 清掉已删除账号的缓存
+    const ports = new Set(accounts.map(a => a.port));
+    for (const p of Object.keys(lastStates)) {
+      if (!ports.has(+p)) { delete lastStates[p]; delete lastStateAt[p]; delete failCount[p]; }
+    }
+    renderManageRows();
+    setManageMsg("✓ 已保存", "ok");
+    refresh();
+  } catch (e) {
+    setManageMsg("保存失败：" + e.message, "err");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+// 事件绑定
+document.getElementById("open-all").addEventListener("click", () => {
+  if (!accounts.length) return;
+  if (accounts.length > 5 && !confirm(`将打开 ${accounts.length} 个新标签，继续？\n\n如果只开了第一个，请允许此站点弹窗后重试。`)) return;
+  let blocked = 0;
+  for (const a of accounts) {
+    if (!a.port) continue;
+    const w = window.open(`http://localhost:${a.port}`, "_blank", "noopener");
+    if (!w) blocked++;
+  }
+  if (blocked > 0) {
+    alert(`有 ${blocked} 个标签被浏览器拦截。\n请点击地址栏右侧的弹窗图标，允许此站点弹窗后重试。`);
+  }
+});
+
+document.getElementById("manage-toggle").addEventListener("click", openManage);
+document.getElementById("manage-cancel").addEventListener("click", () => closeManage(false));
+document.getElementById("manage-add").addEventListener("click", addAccountRow);
+document.getElementById("manage-save").addEventListener("click", saveAccounts);
+// 点击遮罩关闭
+document.getElementById("manage-mask").addEventListener("click", e => {
+  if (e.target.id === "manage-mask") closeManage(false);
+});
+// 键盘快捷键
+document.addEventListener("keydown", e => {
+  const tgOpen = document.getElementById("tg-mask").classList.contains("open");
+  if (tgOpen) {
+    if (e.key === "Escape") { e.preventDefault(); closeTg(); }
+    return;
+  }
+  const open = document.getElementById("manage-mask").classList.contains("open");
+  if (!open) {
+    if ((e.key === "m" || e.key === "M") && !e.metaKey && !e.ctrlKey && !["INPUT", "TEXTAREA"].includes(e.target.tagName)) {
+      e.preventDefault();
+      openManage();
+    }
+    return;
+  }
+  if (e.key === "Escape") { e.preventDefault(); closeManage(false); }
+  else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); saveAccounts(); }
+  else if (e.key === "Enter" && e.target.tagName === "INPUT") {
+    // 在最后一行的端口里按 Enter → 新增一行
+    const idx = +e.target.dataset.idx;
+    if (idx === draftAccounts.length - 1 && e.target.dataset.field === "port") {
+      e.preventDefault();
+      addAccountRow();
+    }
+  }
+});
+
+// ── TG 配置面板 ──
+let tgCurrentToken = "";  // 服务端的 token mask（用于检测用户是否修改）
+
+function setTgMsg(text, kind) {
+  const el = document.getElementById("tg-msg");
+  el.textContent = text || "";
+  el.className = "manage-msg" + (kind ? " " + kind : "");
+  if (kind === "ok") setTimeout(() => {
+    if (el.classList.contains("ok")) { el.textContent = ""; el.className = "manage-msg"; }
+  }, 2500);
+}
+
+async function loadTgConfig() {
+  try {
+    const r = await fetch("/api/tg/config");
+    const cfg = await r.json();
+    document.getElementById("tg-enabled").checked = !!cfg.enabled;
+    document.getElementById("tg-chatid").value = cfg.chatId || "";
+    // token 用 mask 显示，用户不改就保持
+    tgCurrentToken = cfg.botTokenMasked || "";
+    document.getElementById("tg-token").value = tgCurrentToken;
+  } catch (e) {
+    setTgMsg("加载失败：" + e.message, "err");
+  }
+}
+
+function openTg() {
+  document.getElementById("tg-mask").classList.add("open");
+  setTgMsg("");
+  loadTgConfig();
+}
+function closeTg() {
+  document.getElementById("tg-mask").classList.remove("open");
+}
+
+async function saveTg() {
+  const btn = document.getElementById("tg-save");
+  btn.disabled = true;
+  setTgMsg("保存中…");
+  try {
+    const tokenInput = document.getElementById("tg-token").value.trim();
+    // 如果 token 没改（仍是 mask），不传，让后端保留
+    const body = {
+      enabled: document.getElementById("tg-enabled").checked,
+      chatId: document.getElementById("tg-chatid").value.trim(),
+    };
+    if (tokenInput && tokenInput !== tgCurrentToken) body.botToken = tokenInput;
+    const r = await fetch("/api/tg/config", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.detail || data.error || "未知错误");
+    tgCurrentToken = data.botTokenMasked || "";
+    document.getElementById("tg-token").value = tgCurrentToken;
+    setTgMsg("✓ 已保存", "ok");
+  } catch (e) {
+    setTgMsg("保存失败：" + e.message, "err");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function autoTg() {
+  setTgMsg("抓取中…（请确保已在 TG 给 bot 发过消息）");
+  try {
+    const tokenInput = document.getElementById("tg-token").value.trim();
+    const body = {};
+    if (tokenInput && tokenInput !== tgCurrentToken) body.botToken = tokenInput;
+    const r = await fetch("/api/tg/auto-chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const data = await r.json();
+    if (!data.ok) throw new Error(data.error || "未知错误");
+    document.getElementById("tg-chatid").value = data.chatId;
+    setTgMsg("✓ 已抓取 chat_id=" + data.chatId, "ok");
+  } catch (e) {
+    setTgMsg("抓取失败：" + e.message, "err");
+  }
+}
+
+async function testTg() {
+  setTgMsg("发送测试中…");
+  try {
+    const r = await fetch("/api/tg/test", { method: "POST" });
+    const data = await r.json();
+    if (!data.ok) throw new Error(data.error || "未知错误");
+    setTgMsg("✓ 测试消息已发送", "ok");
+  } catch (e) {
+    setTgMsg("失败：" + e.message, "err");
+  }
+}
+
+document.getElementById("tg-toggle").addEventListener("click", openTg);
+document.getElementById("tg-close").addEventListener("click", closeTg);
+document.getElementById("tg-save").addEventListener("click", saveTg);
+document.getElementById("tg-auto").addEventListener("click", autoTg);
+document.getElementById("tg-test").addEventListener("click", testTg);
+document.getElementById("tg-mask").addEventListener("click", e => {
+  if (e.target.id === "tg-mask") closeTg();
+});
+
+async function init() {
+  try {
+    const r = await fetch("/api/accounts");
+    accounts = await r.json();
+    if (!accounts.length) {
+      document.getElementById("loading").innerHTML = "⚠ 暂无账号，点击右上角「⚙ 管理」添加（或按 M 键）";
+      // 没账号也要起一个轮询，等管理面板添加后自动接管
+      refreshTimer = setTimeout(refresh, REFRESH_MS);
+    } else {
+      await refresh();
+    }
+    startCountdown();
+  } catch (e) {
+    document.getElementById("loading").innerHTML = "❌ 加载失败：" + e.message;
+  }
+}
+
+init();
+</script>
+
+</body>
+</html>

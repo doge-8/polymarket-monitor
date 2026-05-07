@@ -1,0 +1,20 @@
+# 依赖
+node_modules/
+
+# 用户私密配置（首次运行从 example 复制后修改）
+accounts.json
+.tg-config.json
+
+# 系统文件
+.DS_Store
+**/.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# 日志
+*.log

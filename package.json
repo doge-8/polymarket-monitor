@@ -1,0 +1,17 @@
+{
+  "name": "polymarket-monitor",
+  "version": "1.0.0",
+  "description": "Multi-account aggregation monitor for Polymarket trading bots — open protocol any bot can integrate",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "tsx monitor-server.ts",
+    "dev": "tsx monitor-server.ts"
+  },
+  "dependencies": {
+    "tsx": "^4.7.0"
+  }
+}

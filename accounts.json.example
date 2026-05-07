@@ -1,0 +1,5 @@
+[
+  { "name": "Alice", "port": 3456 },
+  { "name": "Bob", "port": 3457 },
+  { "name": "Carol", "port": 3458 }
+]
