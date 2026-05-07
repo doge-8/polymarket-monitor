@@ -1,56 +1,79 @@
 #!/bin/bash
 # Polymarket VPS SSH 隧道管理（autossh 自动重连）
 #
-# 用法：
-#   ./tunnel.sh        前台启动（默认；Ctrl+C 退出 = 关隧道）
-#   ./tunnel.sh bg     后台启动（关 terminal 隧道继续跑）
-#   ./tunnel.sh down   关闭后台隧道
-#   ./tunnel.sh status 查看状态 + 端口连通性
-#   ./tunnel.sh logs   tail 后台日志
+# 单 VPS 用法（默认 tunnel.config）：
+#   ./tunnel.sh           前台启动
+#   ./tunnel.sh bg        后台启动
+#   ./tunnel.sh down      关闭
+#   ./tunnel.sh status    状态
+#   ./tunnel.sh logs      看日志
+#
+# 多 VPS 用法（tunnel.config.<name>）：
+#   ./tunnel.sh up vps1   只起 vps1（读 tunnel.config.vps1）
+#   ./tunnel.sh up all    起所有 tunnel.config.* 配置
+#   ./tunnel.sh down all  全部关
+#   ./tunnel.sh status all
 #
 # 配置：
-#   首次使用：cp tunnel.config.example tunnel.config，然后编辑 tunnel.config
-#   - HOST=user@ip
-#   - PORTS=3456 3457 ...
-#   - AUTH_METHOD=key 或 password
-#   - PEM=私钥路径（key 模式）
-#   - PASSWORD=密码（password 模式，需要 sshpass）
+#   首次：cp tunnel.config.example tunnel.config（或 .vps1 .t4 等多份）
+#   字段：HOST=user@ip / PORTS=端口列表 / AUTH_METHOD=key|password / PEM= / PASSWORD=
 
 set -e
 cd "$(dirname "$0")"
 
-# ── 加载配置 ─────────────────────────────────────────
-CONFIG_FILE="$(dirname "$0")/tunnel.config"
-if [ ! -f "$CONFIG_FILE" ]; then
-  echo "❌ 配置文件不存在: $CONFIG_FILE"
-  echo "   先复制模板: cp tunnel.config.example tunnel.config"
-  echo "   然后编辑 tunnel.config 填入实际值"
-  exit 1
-fi
-# shellcheck source=/dev/null
-. "$CONFIG_FILE"
+CMD="${1:-up}"
+NAME="${2:-}"
 
-# ── 校验必填项 ───────────────────────────────────────
-if [ -z "$HOST" ] || [ -z "$PORTS" ]; then
-  echo "❌ tunnel.config 缺少 HOST 或 PORTS"
-  exit 1
-fi
-AUTH_METHOD="${AUTH_METHOD:-key}"
+# ── 工具：列出所有可用配置文件名（不含路径前缀） ────────────────
+list_configs() {
+  # 匹配 tunnel.config 和 tunnel.config.* 但排除 .example
+  for f in tunnel.config tunnel.config.*; do
+    [ -f "$f" ] || continue
+    [ "$f" = "tunnel.config.example" ] && continue
+    echo "$f"
+  done
+}
 
-# ── 内部 ─────────────────────────────────────────────
-LOG="/tmp/pmm-tunnel-${HOST//[@.]/_}.log"
-TAG="autossh-pmm-${HOST//[@.]/_}"
+# ── 工具：根据 NAME 解析配置文件名 ─────────────────────────────
+resolve_config() {
+  local name="$1"
+  if [ -z "$name" ]; then
+    echo "tunnel.config"
+  else
+    echo "tunnel.config.$name"
+  fi
+}
 
-# 拼端口转发参数
-PORT_ARGS=""
-for p in $PORTS; do
-  PORT_ARGS="$PORT_ARGS -L $p:localhost:$p"
-done
-
-# 展开 PEM 里的 ~
-PEM_EXPANDED="${PEM/#\~/$HOME}"
-
-cmd="${1:-up}"
+# ── 加载配置（HOST/PORTS/AUTH/PEM/PASSWORD/LOG/PEM_EXPANDED 等导出） ──
+load_config() {
+  local file="$1"
+  if [ ! -f "$file" ]; then
+    echo "❌ 配置文件不存在: $file"
+    if [ "$file" = "tunnel.config" ]; then
+      echo "   首次使用：cp tunnel.config.example tunnel.config"
+    else
+      local name="${file#tunnel.config.}"
+      echo "   首次使用：cp tunnel.config.example tunnel.config.$name"
+    fi
+    exit 1
+  fi
+  # 清空旧值，避免上次 load 残留
+  unset HOST PORTS AUTH_METHOD PEM PASSWORD
+  # shellcheck source=/dev/null
+  . "$file"
+  if [ -z "$HOST" ] || [ -z "$PORTS" ]; then
+    echo "❌ $file 缺少 HOST 或 PORTS"
+    exit 1
+  fi
+  AUTH_METHOD="${AUTH_METHOD:-key}"
+  PEM_EXPANDED="${PEM/#\~/$HOME}"
+  LOG="/tmp/pmm-tunnel-${HOST//[@.]/_}.log"
+  # 拼端口转发参数
+  PORT_ARGS=""
+  for p in $PORTS; do
+    PORT_ARGS="$PORT_ARGS -L $p:localhost:$p"
+  done
+}
 
 # ── 依赖检查 ─────────────────────────────────────────
 check_prereq() {
@@ -60,17 +83,14 @@ check_prereq() {
       echo "   macOS:  brew install autossh"
     else
       echo "   Ubuntu/Debian:  sudo apt install autossh"
-      echo "   其他 Linux:    包管理器装 autossh"
     fi
     exit 1
   fi
   if [ "$AUTH_METHOD" = "key" ]; then
     if [ ! -f "$PEM_EXPANDED" ]; then
       echo "❌ 私钥文件不存在: $PEM_EXPANDED"
-      echo "   tunnel.config 的 PEM= 路径是否正确？"
       exit 1
     fi
-    # 私钥权限必须 0600，否则 ssh 会拒绝
     chmod 600 "$PEM_EXPANDED" 2>/dev/null || true
   elif [ "$AUTH_METHOD" = "password" ]; then
     if ! command -v sshpass >/dev/null 2>&1; then
@@ -83,7 +103,7 @@ check_prereq() {
       exit 1
     fi
     if [ -z "$PASSWORD" ]; then
-      echo "❌ AUTH_METHOD=password 但 tunnel.config 中 PASSWORD 为空"
+      echo "❌ AUTH_METHOD=password 但 PASSWORD 为空"
       exit 1
     fi
   else
@@ -92,157 +112,214 @@ check_prereq() {
   fi
 }
 
-# ── 构造 ssh 命令前缀 ────────────────────────────────
-# 输出：把"启动 ssh"的命令拼好，调用方在后面接 autossh -M 0 ... 即可
-build_ssh_args() {
-  if [ "$AUTH_METHOD" = "key" ]; then
-    echo "-i $PEM_EXPANDED"
-  fi
-  # password 模式不传 -i，由 sshpass 包裹
-}
-
+# ── 启动隧道（前台） ─────────────────────────────────
 run_autossh_fg() {
-  local ssh_extra
-  ssh_extra=$(build_ssh_args)
   if [ "$AUTH_METHOD" = "password" ]; then
     exec sshpass -p "$PASSWORD" autossh -M 0 -N \
       $PORT_ARGS \
       "$HOST" \
-      -o "ServerAliveInterval=30" \
-      -o "ServerAliveCountMax=3" \
-      -o "ExitOnForwardFailure=yes" \
-      -o "TCPKeepAlive=yes" \
-      -o "StrictHostKeyChecking=no" \
-      -o "UserKnownHostsFile=/dev/null" \
-      -o "PubkeyAuthentication=no" \
-      -o "PreferredAuthentications=password"
+      -o "ServerAliveInterval=30" -o "ServerAliveCountMax=3" \
+      -o "ExitOnForwardFailure=yes" -o "TCPKeepAlive=yes" \
+      -o "StrictHostKeyChecking=no" -o "UserKnownHostsFile=/dev/null" \
+      -o "PubkeyAuthentication=no" -o "PreferredAuthentications=password"
   else
     exec autossh -M 0 -N \
-      $ssh_extra \
+      -i "$PEM_EXPANDED" \
       $PORT_ARGS \
       "$HOST" \
-      -o "ServerAliveInterval=30" \
-      -o "ServerAliveCountMax=3" \
-      -o "ExitOnForwardFailure=yes" \
-      -o "TCPKeepAlive=yes" \
-      -o "StrictHostKeyChecking=no" \
-      -o "UserKnownHostsFile=/dev/null"
+      -o "ServerAliveInterval=30" -o "ServerAliveCountMax=3" \
+      -o "ExitOnForwardFailure=yes" -o "TCPKeepAlive=yes" \
+      -o "StrictHostKeyChecking=no" -o "UserKnownHostsFile=/dev/null"
   fi
 }
 
+# ── 启动隧道（后台） ─────────────────────────────────
 run_autossh_bg() {
-  local ssh_extra
-  ssh_extra=$(build_ssh_args)
   if [ "$AUTH_METHOD" = "password" ]; then
     AUTOSSH_LOGFILE="$LOG" \
     sshpass -p "$PASSWORD" autossh -M 0 -f -N \
-      $PORT_ARGS \
-      "$HOST" \
-      -E "$LOG" \
-      -o "ServerAliveInterval=30" \
-      -o "ServerAliveCountMax=3" \
-      -o "ExitOnForwardFailure=yes" \
-      -o "TCPKeepAlive=yes" \
-      -o "StrictHostKeyChecking=no" \
-      -o "UserKnownHostsFile=/dev/null" \
-      -o "PubkeyAuthentication=no" \
-      -o "PreferredAuthentications=password"
+      $PORT_ARGS "$HOST" -E "$LOG" \
+      -o "ServerAliveInterval=30" -o "ServerAliveCountMax=3" \
+      -o "ExitOnForwardFailure=yes" -o "TCPKeepAlive=yes" \
+      -o "StrictHostKeyChecking=no" -o "UserKnownHostsFile=/dev/null" \
+      -o "PubkeyAuthentication=no" -o "PreferredAuthentications=password"
   else
     AUTOSSH_LOGFILE="$LOG" \
     autossh -M 0 -f -N \
-      $ssh_extra \
-      $PORT_ARGS \
-      "$HOST" \
-      -E "$LOG" \
-      -o "ServerAliveInterval=30" \
-      -o "ServerAliveCountMax=3" \
-      -o "ExitOnForwardFailure=yes" \
-      -o "TCPKeepAlive=yes" \
-      -o "StrictHostKeyChecking=no" \
-      -o "UserKnownHostsFile=/dev/null"
+      -i "$PEM_EXPANDED" \
+      $PORT_ARGS "$HOST" -E "$LOG" \
+      -o "ServerAliveInterval=30" -o "ServerAliveCountMax=3" \
+      -o "ExitOnForwardFailure=yes" -o "TCPKeepAlive=yes" \
+      -o "StrictHostKeyChecking=no" -o "UserKnownHostsFile=/dev/null"
   fi
 }
 
-case "$cmd" in
+# ── 单个 config 的 up/down/status/logs ─────────────────
+do_up_fg() {
+  load_config "$1"
+  if pgrep -f "autossh.*$HOST" >/dev/null 2>&1; then
+    echo "⚠ $HOST 已在运行 pid=$(pgrep -f "autossh.*$HOST" | head -1)"
+    echo "  先 ./tunnel.sh down 再前台启动；或用 ./tunnel.sh logs 看日志"
+    exit 1
+  fi
+  check_prereq
+  echo "✓ 启动隧道（前台模式，Ctrl+C 退出）"
+  echo "  配置: $1"
+  echo "  HOST: $HOST"
+  echo "  端口: $PORTS"
+  echo "  鉴权: $AUTH_METHOD"
+  echo ""
+  run_autossh_fg
+}
+
+do_up_bg() {
+  load_config "$1"
+  if pgrep -f "autossh.*$HOST" >/dev/null 2>&1; then
+    echo "✓ $HOST 已在运行（pid=$(pgrep -f "autossh.*$HOST" | tr '\n' ' '))"
+    return 0
+  fi
+  check_prereq
+  run_autossh_bg
+  sleep 1
+  pid=$(pgrep -f "autossh.*$HOST" | head -1)
+  if [ -n "$pid" ]; then
+    echo "✓ $HOST 隧道已启动（后台）pid=$pid 端口=$PORTS 日志=$LOG"
+  else
+    echo "⚠ $HOST 启动后未找到进程，看 $LOG"
+  fi
+}
+
+do_down() {
+  load_config "$1"
+  if pgrep -f "autossh.*$HOST" >/dev/null 2>&1; then
+    pkill -f "autossh.*$HOST"
+    pkill -f "ssh.*$HOST" 2>/dev/null
+    sleep 0.3
+    echo "✓ $HOST 隧道已关闭"
+  else
+    echo "  $HOST 未在运行"
+  fi
+}
+
+do_status() {
+  load_config "$1"
+  pid=$(pgrep -f "autossh.*$HOST" | head -1)
+  if [ -n "$pid" ]; then
+    echo "✓ $HOST (pid=$pid) [$1]"
+    for p in $PORTS; do
+      if curl -sf -m 2 "http://localhost:$p/api/state" >/dev/null 2>&1; then
+        echo "    $p: ✓ 可访问"
+      else
+        echo "    $p: ✗ 不通（隧道在但远端 server 没起？）"
+      fi
+    done
+  else
+    echo "✗ $HOST 未运行 [$1]"
+  fi
+}
+
+do_logs() {
+  load_config "$1"
+  if [ -f "$LOG" ]; then
+    tail -f "$LOG"
+  else
+    echo "暂无日志（$HOST 隧道还没运行过）"
+  fi
+}
+
+# ── 主分发 ───────────────────────────────────────────
+case "$CMD" in
   up|fg)
-    if pgrep -f "autossh.*$HOST" >/dev/null 2>&1; then
-      echo "⚠ 已在后台运行 pid=$(pgrep -f "autossh.*$HOST" | head -1)"
-      echo "  先 ./tunnel.sh down 再重新前台启动；或 ./tunnel.sh logs 看日志"
-      exit 1
+    if [ "$NAME" = "all" ]; then
+      configs=$(list_configs)
+      if [ -z "$configs" ]; then
+        echo "❌ 未找到任何 tunnel.config* 配置文件"
+        exit 1
+      fi
+      echo "✓ 启动所有隧道（后台模式）"
+      while IFS= read -r f; do
+        do_up_bg "$f"
+      done <<< "$configs"
+    else
+      do_up_fg "$(resolve_config "$NAME")"
     fi
-    check_prereq
-    echo "✓ 启动隧道（前台模式，Ctrl+C 退出）"
-    echo "  HOST: $HOST"
-    echo "  端口: $PORTS"
-    echo "  鉴权: $AUTH_METHOD"
-    echo ""
-    run_autossh_fg
     ;;
 
   bg)
-    if pgrep -f "autossh.*$HOST" >/dev/null 2>&1; then
-      echo "✓ 已在运行（pid=$(pgrep -f "autossh.*$HOST" | tr '\n' ' '))"
-      exit 0
-    fi
-    check_prereq
-    run_autossh_bg
-    sleep 1
-    pid=$(pgrep -f "autossh.*$HOST" | head -1)
-    if [ -n "$pid" ]; then
-      echo "✓ 隧道已启动（后台）pid=$pid"
-      echo "  HOST: $HOST"
-      echo "  端口: $PORTS"
-      echo "  鉴权: $AUTH_METHOD"
-      echo "  日志: $LOG（./tunnel.sh logs 查看）"
+    if [ "$NAME" = "all" ]; then
+      configs=$(list_configs)
+      if [ -z "$configs" ]; then
+        echo "❌ 未找到任何 tunnel.config* 配置文件"
+        exit 1
+      fi
+      while IFS= read -r f; do
+        do_up_bg "$f"
+      done <<< "$configs"
     else
-      echo "⚠ autossh 启动后未找到进程，可能立即失败了，看 $LOG"
+      do_up_bg "$(resolve_config "$NAME")"
     fi
     ;;
 
   down)
-    if pgrep -f "autossh.*$HOST" >/dev/null 2>&1; then
-      pkill -f "autossh.*$HOST"
-      pkill -f "ssh.*$HOST" 2>/dev/null
-      sleep 0.3
-      echo "✓ 隧道已关闭"
+    if [ "$NAME" = "all" ]; then
+      configs=$(list_configs)
+      while IFS= read -r f; do
+        do_down "$f"
+      done <<< "$configs"
     else
-      echo "未在运行"
+      do_down "$(resolve_config "$NAME")"
     fi
     ;;
 
   status)
-    pid=$(pgrep -f "autossh.*$HOST" | head -1)
-    if [ -n "$pid" ]; then
-      echo "✓ 运行中 pid=$pid"
-      echo "  HOST: $HOST"
-      echo "  端口: $PORTS"
-      for p in $PORTS; do
-        if curl -sf -m 2 "http://localhost:$p/api/state" >/dev/null 2>&1; then
-          echo "    $p: ✓ 可访问"
-        else
-          echo "    $p: ✗ 不通（隧道在但远端 server 没起？）"
-        fi
-      done
+    if [ "$NAME" = "all" ]; then
+      configs=$(list_configs)
+      if [ -z "$configs" ]; then
+        echo "❌ 未找到任何 tunnel.config* 配置文件"
+        exit 1
+      fi
+      while IFS= read -r f; do
+        do_status "$f"
+      done <<< "$configs"
     else
-      echo "✗ 未运行"
+      do_status "$(resolve_config "$NAME")"
     fi
     ;;
 
   logs)
-    if [ -f "$LOG" ]; then
-      tail -f "$LOG"
-    else
-      echo "暂无日志（隧道还没运行过）"
+    if [ "$NAME" = "all" ]; then
+      echo "❌ logs 不支持 all（一次只能 tail 一个文件）"
+      echo "   用法: ./tunnel.sh logs [name]   不传 name 看默认 tunnel.config 的日志"
+      exit 1
     fi
+    do_logs "$(resolve_config "$NAME")"
+    ;;
+
+  list)
+    echo "可用配置文件："
+    list_configs | sed 's/^/  /'
     ;;
 
   *)
-    echo "用法: $0 {up|bg|down|status|logs}"
-    echo "  up      前台启动（默认；Ctrl+C 退出 = 关隧道）"
-    echo "  bg      后台启动（关 terminal 不影响）"
-    echo "  down    关闭后台隧道"
-    echo "  status  看运行状态 + 端口连通性"
-    echo "  logs    tail 后台日志"
+    cat <<EOF
+用法: $0 <cmd> [name|all]
+
+单 VPS:
+  $0              前台启动 tunnel.config
+  $0 up           同上
+  $0 bg           后台启动 tunnel.config
+  $0 down         关闭
+  $0 status       看状态
+  $0 logs         tail 后台日志
+
+多 VPS:
+  $0 up vps1      前台启动 tunnel.config.vps1
+  $0 bg t4        后台启动 tunnel.config.t4
+  $0 up all       后台启动所有 tunnel.config*
+  $0 down all     关闭所有
+  $0 status all   看所有状态
+  $0 list         列出当前所有 config 文件
+EOF
     exit 1
     ;;
 esac

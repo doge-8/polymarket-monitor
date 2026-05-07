@@ -6,7 +6,10 @@ accounts.json
 .tg-config.json
 
 # SSH 隧道配置（含主机/端口/私钥路径/密码，绝不入库）
+# 排除 tunnel.config 和所有 tunnel.config.<别名>，但保留 .example 模板
 tunnels/tunnel.config
+tunnels/tunnel.config.*
+!tunnels/tunnel.config.example
 
 # 系统文件
 .DS_Store
