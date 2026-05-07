@@ -16,7 +16,7 @@
 ### 1. 克隆 + 安装
 
 ```bash
-git clone https://github.com/<你的用户名>/polymarket-monitor.git
+git clone https://github.com/doge-8/polymarket-monitor.git
 cd polymarket-monitor
 npm install
 ```

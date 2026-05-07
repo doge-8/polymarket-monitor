@@ -243,4 +243,4 @@ curl http://localhost:3456/api/state?lite=1
 ## 反馈
 
 发现规范不清晰、字段缺失、有更好的建议？提 issue：
-https://github.com/<你的用户名>/polymarket-monitor/issues
+https://github.com/doge-8/polymarket-monitor/issues
