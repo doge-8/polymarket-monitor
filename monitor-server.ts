@@ -446,39 +446,52 @@ const server = createServer(async (req, res) => {
 
 // ── 启动监听（端口被占用自动 +1 重试） ──
 let actualPort = PORT_PREFERRED;
+function onListenSuccess(port: number): void {
+  actualPort = port;
+  const url = `http://localhost:${actualPort}`;
+  const accounts = loadAccounts();
+  console.log(`✓ 监控 server 启动`);
+  if (port !== PORT_PREFERRED) {
+    console.log(`  ⚠ 默认端口 ${PORT_PREFERRED} 被占用，已切换到 ${port}`);
+  }
+  console.log(`  访问: ${url}`);
+  console.log(`  账号数: ${accounts.length}`);
+  if (accounts.length > 0) {
+    accounts.forEach(a => console.log(`    - ${a.name} (port=${a.port})`));
+  } else {
+    console.log(`  ⚠ accounts.json 为空或不存在，请编辑 ${ACCOUNTS_FILE}`);
+  }
+  if (tgConfig.enabled && tgConfig.botToken) {
+    console.log(`✓ TG bot 已启动 (chatId=${tgConfig.chatId || "未配置"})`);
+  } else {
+    console.log(`  TG bot 未启用（监控页右上角配置）`);
+  }
+  if (AUTO_OPEN) openBrowser(url);
+  else console.log(`  （MONITOR_NO_OPEN=1 已设置，跳过自动打开）`);
+}
+
 function listenWithRetry(port: number, retriesLeft: number): void {
-  server.once("error", (err) => {
-    if ((err as NodeJS.ErrnoException).code === "EADDRINUSE" && retriesLeft > 0) {
+  // 每次重试前清掉旧监听器，避免累积——
+  // 旧 listen 失败后留下的 listening 回调会在新 listen 成功时一并触发，导致重复打印
+  server.removeAllListeners("listening");
+  server.removeAllListeners("error");
+
+  const onError = (err: NodeJS.ErrnoException) => {
+    if (err.code === "EADDRINUSE" && retriesLeft > 0) {
       console.log(`  ⚠ 端口 ${port} 已被占用，尝试 ${port + 1}...`);
       listenWithRetry(port + 1, retriesLeft - 1);
     } else {
       console.error(`✗ 监听失败:`, err.message);
       process.exit(1);
     }
-  });
-  server.listen(port, () => {
-    actualPort = port;
-    const url = `http://localhost:${actualPort}`;
-    const accounts = loadAccounts();
-    console.log(`✓ 监控 server 启动`);
-    if (port !== PORT_PREFERRED) {
-      console.log(`  ⚠ 默认端口 ${PORT_PREFERRED} 被占用，已切换到 ${port}`);
-    }
-    console.log(`  访问: ${url}`);
-    console.log(`  账号数: ${accounts.length}`);
-    if (accounts.length > 0) {
-      accounts.forEach(a => console.log(`    - ${a.name} (port=${a.port})`));
-    } else {
-      console.log(`  ⚠ accounts.json 为空或不存在，请编辑 ${ACCOUNTS_FILE}`);
-    }
-    if (tgConfig.enabled && tgConfig.botToken) {
-      console.log(`✓ TG bot 已启动 (chatId=${tgConfig.chatId || "未配置"})`);
-    } else {
-      console.log(`  TG bot 未启用（监控页右上角配置）`);
-    }
-    if (AUTO_OPEN) openBrowser(url);
-    else console.log(`  （MONITOR_NO_OPEN=1 已设置，跳过自动打开）`);
-  });
+  };
+  const onListening = () => {
+    server.removeListener("error", onError);
+    onListenSuccess(port);
+  };
+  server.once("error", onError);
+  server.once("listening", onListening);
+  server.listen(port);
 }
 
 function openBrowser(url: string): void {
