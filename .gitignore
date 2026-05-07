@@ -5,6 +5,9 @@ node_modules/
 accounts.json
 .tg-config.json
 
+# SSH 隧道配置（含主机/端口/私钥路径/密码，绝不入库）
+tunnels/tunnel.config
+
 # 系统文件
 .DS_Store
 **/.DS_Store

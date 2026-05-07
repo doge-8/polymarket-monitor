@@ -116,7 +116,9 @@ GET /api/state?lite=1
 显示「连接已断开」= 端口 unreachable。检查机器人是否在跑、SSH 隧道是否通。
 
 **Q：怎么连远程 VPS 上的机器人？**
-本机用 `autossh -L 3457:localhost:3456 user@vps`，把远程 3456 转发到本机 3457，然后在 accounts.json 里写 3457。
+用本仓库自带的 `tunnels/` 一键脚本（autossh 自动重连，支持密钥/密码），见 [tunnels/README.md](./tunnels/README.md)。
+
+或手动 `ssh -L 3457:localhost:3456 user@vps` 把远程端口转发到本地。
 
 **Q：账号配置文件在哪？**
 启动目录的 `accounts.json`。每次请求重读，无需重启。
