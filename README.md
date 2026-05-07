@@ -1,6 +1,7 @@
 # Polymarket Monitor
 
 多账号聚合监控页 + Telegram 推送，**开放协议**——任何符合规范的 Polymarket 交易机器人都能接入。
+<img width="1834" height="724" alt="image" src="https://github.com/user-attachments/assets/9c09e0be-c5d6-4d2c-82a6-510b4e226198" />
 
 ## 功能
 
