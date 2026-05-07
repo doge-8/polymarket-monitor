@@ -17,8 +17,14 @@ PORTS=3456 3457 3458
 AUTH_METHOD=key
 
 # ── 私钥路径（AUTH_METHOD=key 时使用）──────────────────
-# macOS/Linux 用 ~ 或绝对路径
-# Windows .ps1 会用环境变量展开（$env:USERPROFILE）
+# macOS / Linux 写法：
+#   PEM=~/Desktop/my-vps.pem
+#   PEM=/Users/yourname/keys/my-vps.pem
+#
+# Windows 写法（任选其一）：
+#   PEM=%USERPROFILE%\Desktop\my-vps.pem
+#   PEM=C:\Users\YourName\Desktop\my-vps.pem
+#   PEM=~/Desktop/my-vps.pem        (脚本会自动把 ~ 展开为用户目录)
 PEM=~/Desktop/my-vps.pem
 
 # ── 密码（AUTH_METHOD=password 时使用）─────────────────
